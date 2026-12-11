@@ -6,22 +6,20 @@ SYSROOT	:= $(PREFIX)/$(ARCH)
 KERNEL	?= $(PWD)/../linux-new
 KERNEL_ARCH	?= mips
 
-GCC_DOWNLOAD	?= https://ftp.gnu.org/gnu/gcc/gcc-11.2.0/gcc-11.2.0.tar.xz
-GMP_DOWNLOAD	?= https://gmplib.org/download/gmp/gmp-6.2.1.tar.xz
-MPFR_DOWNLOAD	?= https://www.mpfr.org/mpfr-current/mpfr-4.1.0.tar.xz
-MPC_DOWNLOAD	?= https://ftp.gnu.org/gnu/mpc/mpc-1.2.1.tar.gz
-ISL_DOWNLOAD	?= https://libisl.sourceforge.io/isl-0.24.tar.xz
-CLOOG_DOWNLOAD	?= http://www.bastoul.net/cloog/pages/download/cloog-0.18.4.tar.gz
-GDB_DOWNLOAD	?= https://ftp.gnu.org/gnu/gdb/gdb-11.2.tar.xz
-GLIBC_DOWNLOAD	?= https://ftp.gnu.org/gnu/glibc/glibc-2.35.tar.xz
-BINUTILS_DOWNLOAD	?= https://ftp.gnu.org/gnu/binutils/binutils-2.38.tar.xz
+GCC_DOWNLOAD	?= https://ftp.gnu.org/gnu/gcc/gcc-16.2.0/gcc-16.2.0.tar.xz
+GMP_DOWNLOAD	?= https://gmplib.org/download/gmp/gmp-6.3.0.tar.xz
+MPFR_DOWNLOAD	?= https://www.mpfr.org/mpfr-current/mpfr-4.2.2.tar.xz
+MPC_DOWNLOAD	?= https://ftp.gnu.org/gnu/mpc/mpc-1.4.1.tar.xz
+ISL_DOWNLOAD	?= https://libisl.sourceforge.io/isl-0.28.tar.xz
+GDB_DOWNLOAD	?= https://ftp.gnu.org/gnu/gdb/gdb-18.1.tar.xz
+GLIBC_DOWNLOAD	?= https://ftp.gnu.org/gnu/glibc/glibc-2.44.tar.xz
+BINUTILS_DOWNLOAD	?= https://ftp.gnu.org/gnu/binutils/binutils-2.47.tar.xz
 
 GCC_ARCHIVE	:= $(notdir $(GCC_DOWNLOAD))
 GMP_ARCHIVE	:= $(notdir $(GMP_DOWNLOAD))
 MPFR_ARCHIVE	:= $(notdir $(MPFR_DOWNLOAD))
 MPC_ARCHIVE	:= $(notdir $(MPC_DOWNLOAD))
 ISL_ARCHIVE	:= $(notdir $(ISL_DOWNLOAD))
-CLOOG_ARCHIVE	:= $(notdir $(CLOOG_DOWNLOAD))
 GDB_ARCHIVE	:= $(notdir $(GDB_DOWNLOAD))
 GLIBC_ARCHIVE	:= $(notdir $(GLIBC_DOWNLOAD))
 BINUTILS_ARCHIVE	:= $(notdir $(BINUTILS_DOWNLOAD))
@@ -29,15 +27,14 @@ BINUTILS_ARCHIVE	:= $(notdir $(BINUTILS_DOWNLOAD))
 GCC_DIR	?= $(GCC_ARCHIVE:%.tar.xz=%)
 GMP_DIR	?= $(GMP_ARCHIVE:%.tar.xz=%)
 MPFR_DIR	?= $(MPFR_ARCHIVE:%.tar.xz=%)
-MPC_DIR	?= $(MPC_ARCHIVE:%.tar.gz=%)
+MPC_DIR	?= $(MPC_ARCHIVE:%.tar.xz=%)
 ISL_DIR	?= $(ISL_ARCHIVE:%.tar.xz=%)
-CLOOG_DIR	?= $(CLOOG_ARCHIVE:%.tar.gz=%)
 GDB_DIR	?= $(GDB_ARCHIVE:%.tar.xz=%)
 GLIBC_DIR	?= $(GLIBC_ARCHIVE:%.tar.xz=%)
 BINUTILS_DIR	?= $(BINUTILS_ARCHIVE:%.tar.xz=%)
 
 TARGETS	:= gcc gdb binutils glibc
-TARGETS_ALL	:= $(ARCH) $(TARGETS) gcc-first glibc-first gmp mpc mpfr isl cloog
+TARGETS_ALL	:= $(ARCH) $(TARGETS) gcc-first glibc-first gmp mpc mpfr isl
 
 .SECONDARY:
 .DELETE_ON_ERROR:
@@ -116,12 +113,11 @@ gcc/.configure: glibc/.install gcc/.link binutils/.install | gcc/build
 		--with-headers
 	@touch $@
 
-gcc/.link: gcc/.extract gmp/.extract mpfr/.extract mpc/.extract isl/.extract cloog/.extract
+gcc/.link: gcc/.extract gmp/.extract mpfr/.extract mpc/.extract isl/.extract
 	ln -sfr gmp/$(GMP_DIR) gcc/$(GCC_DIR)/gmp
 	ln -sfr mpfr/$(MPFR_DIR) gcc/$(GCC_DIR)/mpfr
 	ln -sfr mpc/$(MPC_DIR) gcc/$(GCC_DIR)/mpc
 	ln -sfr isl/$(ISL_DIR) gcc/$(GCC_DIR)/isl
-	ln -sfr cloog/$(CLOOG_DIR) gcc/$(GCC_DIR)/cloog
 	@touch $@
 
 gdb/.configure: gdb/.extract gcc/.install | gdb/build
@@ -143,8 +139,13 @@ glibc-first/.compile: %/.compile: %/.configure
 
 glibc-first/.install: %/.install: %/.compile
 	cd $*/build; $(MAKE) install-bootstrap-headers=yes install-headers DESTDIR=$(SYSROOT)
+	mkdir -p $(SYSROOT)/lib
 	cd $*/build; install csu/crt1.o csu/crti.o csu/crtn.o $(SYSROOT)/lib
 	$(PREFIX)/bin/mipsel-linux-gcc -nostdlib -nostartfiles -shared -x c /dev/null -o $(SYSROOT)/lib/libc.so
+	# GCC 16+ adds -latomic_asneeded to the driver link spec, but libatomic
+	# can only be built once glibc is complete. Install an empty placeholder
+	# archive that the final gcc install replaces with the real libatomic.
+	$(PREFIX)/bin/mipsel-linux-ar rcs $(SYSROOT)/lib/libatomic_asneeded.a
 	touch $(SYSROOT)/include/gnu/stubs.h
 	@touch $@
 
@@ -161,7 +162,7 @@ glibc/.compile: %/.compile: %/.configure
 	@touch $@
 
 glibc/.install: %/.install: %/.compile
-	cd $*/build; $(MAKE) install DESTDIR=$(SYSROOT)
+	cd $*/build; PATH="$$PATH:$(PREFIX)/bin" $(MAKE) install DESTDIR=$(SYSROOT)
 	@touch $@
 
 glibc/.headers:
@@ -194,10 +195,6 @@ mpc/.extract: mpc/$(MPC_ARCHIVE)
 isl/.extract: isl/$(ISL_ARCHIVE)
 %/$(ISL_ARCHIVE): | %
 	wget -O "$@" "$(ISL_DOWNLOAD)"
-
-cloog/.extract: cloog/$(CLOOG_ARCHIVE)
-%/$(CLOOG_ARCHIVE): | %
-	wget -O "$@" "$(CLOOG_DOWNLOAD)"
 
 gdb/.extract: gdb/$(GDB_ARCHIVE)
 %/$(GDB_ARCHIVE): | %
